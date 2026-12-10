@@ -228,21 +228,42 @@ mod tests {
     #[test]
     fn send_every_ticks_and_cancel_stops() {
         static TICKS: AtomicU32 = AtomicU32::new(0);
+        static FENCED: AtomicBool = AtomicBool::new(false);
+        enum Msg {
+            Tick,
+            Fence,
+        }
         struct A;
         impl Actor for A {
-            type Message = ();
-            fn handle(&mut self, _: ()) {
-                TICKS.fetch_add(1, AtomicOrdering::SeqCst);
+            type Message = Msg;
+            fn handle(&mut self, msg: Msg) {
+                match msg {
+                    Msg::Tick => {
+                        TICKS.fetch_add(1, AtomicOrdering::SeqCst);
+                    }
+                    Msg::Fence => FENCED.store(true, AtomicOrdering::SeqCst),
+                }
             }
         }
+        let wait_for = |done: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            while !done() {
+                assert!(t.elapsed() < Duration::from_secs(10), "timed out");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
         let sys = System::with_cores(1);
         let addr = sys.spawn_on(0, A);
-        let h = addr.send_every(Duration::from_millis(20), || ());
+        let h = addr.send_every(Duration::from_millis(20), || Msg::Tick);
         // Let a handful of ticks land.
-        std::thread::sleep(Duration::from_millis(130));
+        wait_for(&|| TICKS.load(AtomicOrdering::SeqCst) >= 3);
         h.cancel();
+        // A tick may already be on its way when `cancel` returns. The timer thread and the mailbox
+        // are both FIFO, so once a one-shot scheduled after the cancel has been handled, every
+        // earlier tick has been handled too.
+        let _ = addr.send_after(Duration::ZERO, Msg::Fence);
+        wait_for(&|| FENCED.load(AtomicOrdering::SeqCst));
         let after_cancel = TICKS.load(AtomicOrdering::SeqCst);
-        assert!(after_cancel >= 3, "expected several ticks, got {after_cancel}");
         // No further ticks after cancel.
         std::thread::sleep(Duration::from_millis(80));
         assert_eq!(TICKS.load(AtomicOrdering::SeqCst), after_cancel);
