@@ -1,0 +1,16 @@
+# Workaround so that `glommio 0.9` (a Linux-only dev-dependency, used by the comparison
+# benchmark and the `echo_glommio` example) builds with glibc >= 2.43, e.g. Ubuntu 26.04.
+#
+# glommio 0.9 vendors an old liburing. Its `configure` script checks for `struct open_how`
+# with `_GNU_SOURCE` and `<fcntl.h>`; if found, it does not emit its own fallback definition.
+# The library sources are then compiled *without* either of the two, so on newer glibc
+# (where `<fcntl.h>` now provides the struct) it ends up declared nowhere:
+#
+#   liburing.h: error: invalid application of 'sizeof' to incomplete type 'struct open_how'
+#
+# Compiling the C sources under the same conditions `configure` used fixes the mismatch.
+# This only affects builds inside this workspace, not crates that depend on `aetherflow`.
+# Remove once a glommio release newer than 0.9.0 builds without it.
+[env]
+CFLAGS_x86_64_unknown_linux_gnu = "-D_GNU_SOURCE -include fcntl.h"
+CFLAGS_aarch64_unknown_linux_gnu = "-D_GNU_SOURCE -include fcntl.h"
