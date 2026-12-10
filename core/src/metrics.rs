@@ -82,7 +82,7 @@ impl LatencyHistogram {
     }
 }
 
-/// Result of [`LatencyHistogram::snapshot`] (values in ns, percentiles approximated at bucket granularity).
+/// Result of `LatencyHistogram::snapshot` (values in ns, percentiles approximated at bucket granularity).
 #[derive(Debug, Clone, Copy)]
 pub struct LatencySnapshot {
     pub count: u64,

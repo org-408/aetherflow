@@ -10,7 +10,11 @@ documentation.workspace = true
 readme = "../README.md"
 keywords = ["actor", "concurrent", "thread-per-core", "low-latency"]
 categories = ["concurrency", "asynchronous"]
-description = "A high-performance, thread-per-core actor runtime for Rust. Messages move with zero-copy ownership, mailboxes are lock-free, and isolation is proven at compile time — so the hot path has no locks, no GC, and no atomic refcounts. Flow at the speed of hardware."
+description = "A high-performance, thread-per-core actor runtime for Rust. Messages move by ownership instead of being cloned, mailboxes take no locks, and isolation is proven at compile time — so the hot path has no locks, no GC, and no atomic refcounts. Flow at the speed of hardware."
+
+[package.metadata.docs.rs]
+# `net` は default 外。docs.rs はこの表(package 側)だけを読むので、ここで有効にする。
+all-features = true
 
 [features]
 # I/O as messages 表面(DRAFT)。まだ既定 OFF ── 公開既定の API を変えずに反復するため。
