@@ -6,10 +6,10 @@
 //! and the runnable examples in `core/examples/`.
 //!
 //! The four pillars:
-//! - **Type-proven isolation / zero-copy move** — [`ActorRef::try_send`] takes `A::Message` by
+//! - **Type-proven isolation / move, not clone** — [`ActorRef::try_send`] takes `A::Message` by
 //!   **move**; use-after-send is a compile error (`E0382`).
 //! - **Physical placement** — [`System`] spawns **one pinned thread per core**, and each thread runs
-//!   the many actors placed on that core to completion. Mailboxes are lock-free queues that never
+//!   the many actors placed on that core to completion. Mailboxes are bounded queues without locks that never
 //!   cross cores.
 //! - **No work-stealing** — no Tokio; actors never migrate between cores (static placement).
 //!

@@ -5,8 +5,8 @@
 
   **Flow at the speed of hardware.**
 
-  A high-performance actor runtime for Rust — thread-per-core, lock-free,
-  zero-copy. The type system proves isolation at compile time, which unlocks
+  A high-performance actor runtime for Rust — thread-per-core, no locks,
+  move semantics. The type system proves isolation at compile time, which unlocks
   optimizations other runtimes can't safely make.
 
   [![CI](https://github.com/org-408/aetherflow/actions/workflows/rust.yml/badge.svg)](https://github.com/org-408/aetherflow/actions/workflows/rust.yml)
@@ -37,19 +37,21 @@ message if you choose — see [Known limitations](#status--scope).)
   not a runtime convention. Use-after-send doesn't compile (`E0382`).
 - ⚡ **Thread-per-core, run-to-completion** — one OS thread per core, actors pinned,
   no work-stealing, no cross-core migration. Cache locality by construction.
-- 📨 **Zero-copy messages** — `send` moves ownership. No clone, no `Arc<Mutex>`.
-- 🔒 **Lock-free mailboxes** — bounded MPSC ring, head/tail on separate cache lines
-  to avoid false sharing.
+- 📨 **Move, don't clone** — `send` transfers ownership: the value is moved into
+  the mailbox slot, and heap data it owns is not copied. No clone, no `Arc<Mutex>`.
+- 🔒 **Mailboxes without locks** — a bounded MPSC ring on atomics, head/tail on
+  separate cache lines to avoid false sharing.
 - 🎯 **The whole triple, at once** — static data-race-free **+** zero-GC-pause **+**
-  no per-message heap alloc, clone, or `Arc` refcount. (The lock-free mailbox uses
-  atomics like any MPSC — what's absent is *per-message* refcounting, not all atomics.)
-  Pony proved capabilities but pays GC; other Rust actor frameworks have neither.
+  no per-message heap alloc, clone, or `Arc` refcount. (The mailbox uses atomics
+  like any MPSC — what's absent is *per-message* refcounting, not all atomics.)
+  Pony proved capabilities but pays GC; here the moved-`iso` part comes from Rust's
+  ownership, with no GC.
 
 ## Quick start
 
 ```toml
 [dependencies]
-aetherflow = "0.1"
+aetherflow = "0.2"
 ```
 
 ```rust
@@ -106,7 +108,7 @@ A 10-minute path from "hello actor" to a real pattern — see the
 | [`pubsub`](core/examples/pubsub.rs) | One-to-many broadcast — `ActorRef`s passed in messages |
 | [`timers`](core/examples/timers.rs) | Delayed + periodic messages (`send_after` / `send_every`) |
 | [`tokio_interop`](core/examples/tokio_interop.rs) | Embed AetherFlow as the state core inside a Tokio app |
-| [`echo_server`](core/examples/echo_server.rs) | I/O as messages — a TCP server, no `async` (`--features net`) |
+| [`echo_server`](core/examples/echo_server.rs) | I/O as messages — a TCP server, no `async` (experimental, `--features net`) |
 
 ## Why "the type system unlocks the speed"
 
@@ -115,8 +117,8 @@ anyone copies your numbers in one release. Speed alone is not a moat.
 
 The moat is the **type system**. Because the message value is *moved* (single-owned
 at the message boundary, checked at compile time), aggressive optimizations — no
-per-message atomic refcount, no GC, per-core message reuse — become *structurally*
-safe. A runtime without a type system can't copy
+per-message atomic refcount, no GC, and (planned) per-core message reuse — become
+*structurally* safe. A runtime without a type system can't copy
 them safely; it would have to build the type system too (Pony-scale cost).
 
 And you never write a capability annotation. The theory works under the floor;
@@ -128,14 +130,15 @@ design principle: **deep theory, shallow surface.** See
 
 **Single-node v1.** This is a systems project under active development.
 
-- ✅ typed actors · move messages · lock-free MPSC mailbox · thread-per-core ·
+- ✅ typed actors · move messages · bounded MPSC mailbox · thread-per-core ·
   core pinning (best-effort) · zero-alloc `ask`
 - ✅ **Tail latency validated on real hardware** — on AWS Graviton3 (real Linux,
   native core pinning) the busy-spin tail collapses from milliseconds to ~3–5µs,
   and AetherFlow wins every percentile vs Tokio (median ~10×, p99 ~13×, p999
   ~3–4.5×). Zero-alloc `ask` runs sub-µs (p50 268ns / p999 399ns). Core pinning
-  is a no-op on macOS (an OS limitation, not ARM). See
-  [benchmarks](docs/stage0-bench-notes.md).
+  is a no-op on macOS (an OS limitation, not ARM). Note that this is not a
+  like-for-like comparison: AetherFlow busy-spins while Tokio parks and wakes. See
+  [benchmarks and caveats](docs/stage0-bench-notes.md).
 - 🎯 **Next:** isolated cores (isolcpus/nohz_full, bare metal) to drive p99.9 into
   single-digit µs — matching-engine / HFT territory.
 - 🧊 **Frozen for now:** distributed, clustering, persistence, and streams. These
@@ -160,17 +163,20 @@ them than have you discover them:
   when you `ask`, you get `Err(AskError::Closed)`. The reply cell lives on the
   caller's stack, so if an actor *stores* the `Responder` instead of replying, `ask`
   blocks — use **`ask_timeout(dur, ..)`** for a bounded wait (it holds the cell in an
-  `Arc` so a late reply after the timeout is discarded safely; Miri-verified for the
-  use-after-free / double-drop path).
-- **Lock-free queue verification.** The MPSC mailbox and the SPSC ring are checked
-  by Loom, which explores every legal thread interleaving of small models rather
-  than whichever one the hardware happened to produce; Miri covers UB on the
-  unsafe paths. The models are deliberately tiny (two threads, capacity of one or
-  two) because the search space explodes, so they prove the ordering discipline
-  rather than the whole queue: `cargo test --lib --release -p aetherflow` with
+  `Arc` so a late reply after the timeout is discarded safely).
+- **Not lock-free in the strict sense.** The mailbox takes no locks, but a producer
+  preempted between claiming a slot and publishing it makes the consumer wait at
+  that slot.
+- **Queue verification.** The MPSC mailbox and the SPSC ring are checked by Loom,
+  which permutes the thread interleavings of small models rather than testing
+  whichever one the hardware happened to produce. The models are deliberately tiny
+  (two threads, capacity of one or two) because the search space explodes, so they
+  check the ordering discipline rather than the whole queue, and Loom
+  [cannot reproduce every reordering](https://docs.rs/loom) weaker orderings allow:
+  `cargo test --lib --release -p aetherflow` with
   `RUSTFLAGS="--cfg aetherflow_loom"`. The `ask` / `ask_timeout` reply cell is
-  covered by both Loom (the reply/abandon handshake ordering) and Miri (the
-  late-reply drop path).
+  covered by Loom too (the reply/abandon handshake ordering). Miri has been run by
+  hand on the unit tests, including the late-reply drop path; it is not part of CI.
 - **`IdleStrategy::BusySpin` is the default** (100% CPU per core) — use
   `IdleStrategy::backoff()` on shared or battery-powered machines.
 

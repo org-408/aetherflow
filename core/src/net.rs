@@ -3,7 +3,7 @@
 //! An implementation of the surface described in `docs/io-surface-design.md`, first realized on a
 //! **portable reference backend**. The user never reads/writes the socket directly: instead they
 //! **receive incoming bytes via `on_data` (= a message) and append outbound data to the
-//! nonblocking [`Io`] handle**. Handlers are synchronous run-to-completion — no await, no function
+//! nonblocking [`Io`](crate::net::Io) handle**. Handlers are synchronous run-to-completion — no await, no function
 //! coloring, no `Pin`.
 //!
 //! **This backend is a reference implementation** (a single thread spinning a nonblocking socket),
